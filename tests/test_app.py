@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 import re
 import unittest
@@ -93,6 +94,29 @@ class AppSmokeTests(unittest.TestCase):
         finder.close()
 
         self.assertTrue(port_is_free("127.0.0.1", free))
+
+    @unittest.skipIf(os.name == "nt", "TIME_WAIT and SO_REUSEADDR mean another thing on Windows")
+    def test_a_port_a_server_has_just_let_go_is_free(self):
+        # A carlos that has just stopped leaves its port's connections in TIME_WAIT
+        # for a minute. uvicorn's own bind takes the port then; a probe stricter
+        # than that bind refused it, and a carlos started again by its hub exited
+        # with ":4186 is already taken" until the minute was out.
+        import socket
+
+        from src.main import port_is_free
+
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn's listener
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = server.accept()
+        accepted.close()  # the server's side closes first, so the TIME_WAIT is on its port
+        client.close()
+        server.close()
+
+        self.assertTrue(port_is_free("127.0.0.1", port))
 
     def test_checking_the_port_does_not_keep_it(self):
         # A probe that held what it tested would make the real bind fail.
