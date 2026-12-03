@@ -726,10 +726,19 @@ def port_is_free(host: str, port: int) -> bool:
 
     No HTTP client here, deliberately: `src/` is forbidden one, so this cannot
     ask `/healthz` who the occupant is. It says which command will.
+
+    It refuses what uvicorn's own bind refuses, and no more: a listener. A
+    server that has just stopped leaves the port's connections in TIME_WAIT for
+    a minute, which a plain bind refuses and uvicorn's, with SO_REUSEADDR,
+    takes; so the probe binds as uvicorn does. Not on Windows, where
+    SO_REUSEADDR lets a second socket share a port that is in use.
     """
+    import os
     import socket
 
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         probe.bind(("" if host in ("0.0.0.0", "::") else host, port))
         return True
